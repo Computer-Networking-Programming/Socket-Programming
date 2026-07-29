@@ -1,0 +1,46 @@
+common/
+    ftp_codes.py
+    utils.py
+
+server/
+    server.py (TCP)
+
+client/
+    client.py (TCP)
+
+server/
+    session.py
+
+TCP Commands
+    USER
+    PASS
+    LIST
+    CWD
+    PWD
+    MKD
+    RMD
+    DELETE
+
+common/
+    rdt.py
+        Packet
+        Checksum
+        ACK
+        Timeout
+        Sliding Window
+        Selective Repeat
+        AIMD
+
+server/client
+    STOR
+    RETR
+
+HASH
+
+Active Mode
+
+Passive Mode
+
+Concurrency
+
+Tests
