@@ -420,7 +420,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                 with open(target, mode) as f:
                     f.write(received_bytes)
                 
-                self.send_reply(226, "Transfer complete.")
+                self.send_reply(226)
 
         except TransferAborted:
             self.send_reply(426, "Transfer aborted.")

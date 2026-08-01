@@ -46,15 +46,10 @@ from common.rdt import (
 # ------------------------------------------------------------------ #
 # Tu dien toan cuc luu % cua lan in gan nhat theo tung label.
 # Muc dich: tranh in di in lai cung mot so % len man hinh.
-_last_pct = {}
+_last_progress = {}
 
 def _print_progress(done: int, total: int, label: str = "progress"):
-    """
-    Chỉ in thông báo thành công 1 lần duy nhất khi transfer xong.
-    Không in gì trong lúc đang chạy.
-    """
-    if done >= total and total > 0:
-        print(f"  ✓ {label} hoàn thành ({done}/{total})")
+    pass
 
 
 # ------------------------------------------------------------------ #
@@ -185,11 +180,6 @@ class HybridFTPClient:
                 with open(local_name, "wb") as f:
                     f.write(data)
 
-                # === VERIFY HASH SAU KHI DOWNLOAD ===
-                local_hash = hashlib.sha256(data).hexdigest()
-                remote_hash_reply = self.send_cmd_raw(f"HASH {arg}")
-                self._compare_hash(local_hash, remote_hash_reply)
-
             elif cmd in ("STOR", "APPE", "STOU"):
                 if not os.path.isfile(arg):
                     print(f"  ! Local file not found: {arg}")
@@ -198,15 +188,8 @@ class HybridFTPClient:
                 with open(arg, "rb") as f:
                     data = f.read()
 
-                # === TÍNH HASH TRƯỚC KHI UPLOAD ===
-                local_hash = hashlib.sha256(data).hexdigest()
-
                 sender = SRSender(udp, peer, max_window=16)
                 sender.send(data, progress_cb=lambda d, t: _print_progress(d, t, "upload"))
-
-                # === VERIFY HASH SAU KHI UPLOAD ===
-                remote_hash_reply = self.send_cmd_raw(f"HASH {arg}")
-                self._compare_hash(local_hash, remote_hash_reply)
 
             print(self._read_reply().strip())   # 226
 
