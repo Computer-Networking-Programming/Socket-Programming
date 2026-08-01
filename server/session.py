@@ -5,6 +5,20 @@ Xử lý từng phiên làm việc riêng của Client trên 1 Thread
 import os
 import socket
 import threading
+
+import logging
+
+# Cấu hình log: Lưu vào file 'server.log' và in ra màn hình
+logging.basicConfig(
+    level=logging.INFO,
+    format='[%(asctime)s] [%(levelname)s] [%(filename)s] %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S',
+    handlers=[
+        logging.FileHandler("server.log", encoding="utf-8"), # Lưu ra file
+        logging.StreamHandler()                              # In ra Console
+    ]
+)
+
 from typing import Optional, Tuple
 
 from common.rdt import handshake_passive, handshake_active
@@ -37,14 +51,14 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
         self.active_peer_addr: Optional[Tuple[str, int]] = None #UDP Client ->PORT
         self.rnfr_path: Optional[str] = None #lưu đường dẫn cũ khi chạy lệnh đổi tên RNFR + RNTO
 
-    def send_reply(self, code: int, extra: str = ""):
+    def send_reply(self, code: int):
         """gửi mã phản hồi FTP qua TCP"""
-        msg = make_reply(code, extra)
+        msg = make_reply(code)
         self.control_sock.sendall(msg)
 
     def run(self):
         """ đọc lệnh từ TCP Control Channel"""
-        self.send_reply(220, "CloudVault FPT Server Ready.")
+        self.send_reply(220)
         buf = b"" #bộ nhớ đệm lưu dữ liệu TCP nhận !-> treo vô hạn
 
         while True:
@@ -60,7 +74,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                     if not cmd_str: 
                         continue
 
-                    parts = cmd_str.split("",1)
+                    parts = cmd_str.split(" ",1)
                     cmd = parts[0].upper()
                     arg = parts[1] if len(parts) > 1 else ""
 
@@ -68,7 +82,9 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                     if cmd == "QUIT":
                         return
             except Exception as e: #bắt mọi ngoại lệ
-                print(f"[           ] Exception in session:   ")
+                print(f"[{self.client_addr}] Exception in session:{e}")
+                import traceback
+                traceback.print_exc()
                 break
         self.cleanup()
 
@@ -89,19 +105,19 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
         # 1. Authenticaton
         if cmd == "USER":
             self.user = arg
-            self.send_reply(331, f"User name {arg} okay, need password.")
+            self.send_reply(331)
             return
         elif cmd == "PASS":
             if self.user in USERS and USERS[self.user] == arg:
                 self.authenticated = True
-                self.send_reply(230, "User logged in, proceed.")
+                self.send_reply(230)
             else:
-                self.send_reply(530, "Not logged in.")
+                self.send_reply(530)
             return
         
         # Nếu chưa đăng nhập, từ chối các lệnh khác
         if not self.authenticated:
-            self.send_reply(530, "Please login with USER and PASS.")
+            self.send_reply(530)
             return
 
         # 2. Path & Navigation
@@ -112,7 +128,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                 target = safe_join(self.root_dir, self.cwd_virtual, arg)
                 if os.path.isdir(target):
                     self.cwd_virtual = to_virtual_path(self.root_dir, target)
-                    self.send_reply(250, "Directory successfully changed.")
+                    self.send_reply(250)
                 else:
                     self.send_reply(550, "Failed to change directory.")
             except PermissionError:
@@ -204,19 +220,42 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
             except Exception:
                 self.send_reply(550, "Error calculating hash.")
 
+        elif cmd == "STAT":
+            # Phản hồi thông tin trạng thái của Server và Session hiện tại
+            stat_info = (
+                f"211-FTP FTP Server Status:\r\n"
+                f" Connected to: {self.client_addr[0]}:{self.client_addr[1]}\r\n"
+                f" Logged in as: {self.user if self.authenticated else 'Not logged in'}\r\n"
+                f" TYPE: Binary, MODE: {self.data_mode or 'None'}\r\n"
+                f"211 End of status."
+            )
+            self.control_sock.sendall(stat_info.encode("utf-8"))
         # 4. Data Connection Management
         elif cmd == "PASV":
             if self.pasv_sock:
-                self.pasv_sock.close()
+                try:
+                    self.pasv_sock.close()
+                except Exception:
+                    pass
             
             self.pasv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self.pasv_sock.bind(("0.0.0.0", 0))
             port = self.pasv_sock.getsockname()[1]
             self.data_mode = "passive"
 
-            # Trả về mã PASV 227 dạng IP,p1,p2
+            # Lấy IP mà client đang nhìn thấy server (tránh cứng 127.0.0.1)
+            # Nếu chạy local thì vẫn là 127.0.0.1, còn remote thì lấy IP thật
+            try:
+                # Cách đơn giản: lấy IP của control socket
+                server_ip = self.control_sock.getsockname()[0]
+                if server_ip.startswith("127.") or server_ip == "0.0.0.0":
+                    server_ip = "127.0.0.1"
+            except Exception:
+                server_ip = "127.0.0.1"
+
             p1, p2 = port // 256, port % 256
-            self.send_reply(227, f"Entering Passive Mode (127,0,0,1,{p1},{p2}).")
+            octets = server_ip.split(".") + [str(p1), str(p2)]
+            self.send_reply(227, f"Entering Passive Mode ({','.join(octets)}).")
 
         elif cmd == "PORT":
             try:
@@ -236,7 +275,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
             self.send_reply(200, "OK")
 
         # 5. Data Transfer Commands
-        elif cmd in ("LIST", "NLST", "STOR", "RETR"):
+        elif cmd in ("LIST", "NLST", "STOR", "RETR", "APPE"):
             self.handle_data_transfer(cmd, arg)
 
         elif cmd == "QUIT":
@@ -245,45 +284,54 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
         else:
             self.send_reply(502, "Command not implemented.")
 
-    def _setup_rdt_channel() -> Tuple[socket.socket, Tuple[str, int]]:
-        """Thiết lập kênh UDP và thực hiện RDT Handshake tương thích Client."""
-        pass # Khai báo trợ giúp logic
+    # def _setup_rdt_channel() -> Tuple[socket.socket, Tuple[str, int]]:
+    #     """Thiết lập kênh UDP và thực hiện RDT Handshake tương thích Client."""
+    #     pass # Khai báo trợ giúp logic
 
     def handle_data_transfer(self, cmd: str, arg: str):
         udp_sock = None
         peer_addr = None
 
-        try:
-            # Bắt đầu Handshake RDT theo chế độ PASV hoặc PORT
-            if self.data_mode == "passive":
-                if not self.pasv_sock:
-                    self.send_reply(425, "Use PASV first.")
-                    return
-                udp_sock = self.pasv_sock
-                # Client đóng vai trò Active side (gửi SYN), Server chờ SYN bằng handshake_passive
-                peer_addr = handshake_passive(udp_sock, timeout=10.0)
-                self.pasv_sock = None # Đã sử dụng xong socket pasv
-            elif self.data_mode == "active":
-                if not self.active_peer_addr:
-                    self.send_reply(425, "Use PORT first.")
-                    return
+        # Check mode trước
+        if self.data_mode == "passive":
+            if not self.pasv_sock:
+                self.send_reply(425, "Use PASV first.")
+                return
+            udp_sock = self.pasv_sock
+            self.pasv_sock = None  # Lấy sock ra dùng và xoá tham chiếu ngay
+        elif self.data_mode == "active":
+            if not self.active_peer_addr:
+                self.send_reply(425, "Use PORT first.")
+                return
+            try:
                 udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 udp_sock.bind(("0.0.0.0", 0))
-                # Server đóng vai trò Active side (chủ động gửi SYN tới PORT client khai báo)
-                peer_addr = handshake_active(udp_sock, self.active_peer_addr, retries=5)
-            else:
-                self.send_reply(425, "Use PASV or PORT first.")
+            except Exception as e:
+                self.send_reply(425, f"Cannot create UDP socket: {e}")
                 return
+        else:
+            self.send_reply(425, "Use PASV or PORT first.")
+            return
 
-        except HandshakeError as e:
+                # Phản hồi 150 chấp nhận kết nối Data
+        self.send_reply(150, "File status okay; about to open data connection.")
+
+        # Bắt đầu Handshake RDT trong khối try riêng để không sập Session
+        try:
+            if self.data_mode == "passive":
+                peer_addr = handshake_passive(udp_sock, timeout=10.0)
+            else:
+                peer_addr = handshake_active(udp_sock, self.active_peer_addr, retries=5)
+        except Exception as e:
+            print(f"[{self.client_addr}] Handshake failed: {e}")
             self.send_reply(425, f"RDT Handshake failed: {e}")
-            if udp_sock and self.data_mode == "active":
+            if udp_sock:
                 udp_sock.close()
             return
 
-        # Phản hồi 150 chấp nhận kết nối Data
-        self.send_reply(150, "File status okay; about to open data connection.")
 
+
+        # Truyền dữ liệu
         try:
             if cmd in ("LIST", "NLST"):
                 current_real_dir = safe_join(self.root_dir, self.cwd_virtual, "")
@@ -292,7 +340,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                 
                 sender = SRSender(udp_sock, peer_addr, max_window=16)
                 sender.send(payload)
-                self.send_reply(226, "Directory send OK.")
+                self.send_reply(226)
 
             elif cmd == "RETR":
                 target = safe_join(self.root_dir, self.cwd_virtual, arg)
@@ -307,12 +355,13 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                 sender.send(file_bytes)
                 self.send_reply(226, "Transfer complete.")
 
-            elif cmd == "STOR":
+            elif cmd in ("STOR", "APPE"):          # ← thêm APPE
                 receiver = SRReceiver(udp_sock, max_window=16)
                 received_bytes = receiver.recv()
                 
                 target = safe_join(self.root_dir, self.cwd_virtual, arg)
-                with open(target, "wb") as f:
+                mode = "ab" if cmd == "APPE" else "wb"
+                with open(target, mode) as f:
                     f.write(received_bytes)
                 
                 self.send_reply(226, "Transfer complete.")
@@ -324,4 +373,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
             self.send_reply(451, f"Transfer failed: {e}")
         finally:
             if udp_sock:
-                udp_sock.close()
+                try:
+                    udp_sock.close()
+                except Exception:
+                    pass

@@ -12,7 +12,7 @@ FTP_CODES = {
     # Connection Management
     # Server availability and connection lifecycle.
     120: "Service ready in n minutes.",
-    220: "CloudVault FTP Server Ready.",
+    220: "FTP Server Ready.",
     221: "Goodbye.",
     421: "Service not available, closing control connection.",
 

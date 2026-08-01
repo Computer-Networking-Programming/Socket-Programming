@@ -1,5 +1,5 @@
 """
-Entrypoint chính chạy CloudVault Hybrid FTP Server.
+Entrypoint chính chạy Hybrid FTP Server.
 - Khởi tạo TCP Control Listener
 - Cấp phát ClientSession đa luồng
 """
@@ -28,13 +28,16 @@ class FTPServer:
             os.makedirs(self.root_dir)
 
     def start(self):
+        # (tùy chọn) thêm vào đầu hàm start()
+        print(f"[*] Project root : {PROJECT_ROOT}")
+        print(f"[*] Server root  : {self.root_dir}")
         server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server_sock.bind((self.host, self.port))
         server_sock.listen(10)
         
         print("=" * 60)
-        print(f"  CloudVault Hybrid FTP Server")
+        print(f"  FTP Hybrid FTP Server")
         print(f"  Listening on TCP {self.host}:{self.port}")
         print(f"  Storage Root: {self.root_dir}")
         print("=" * 60)
