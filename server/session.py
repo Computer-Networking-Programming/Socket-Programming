@@ -3,6 +3,7 @@ Xử lý từng phiên làm việc riêng của Client trên 1 Thread
 """
 
 import os
+import time
 import socket
 import threading
 
@@ -51,9 +52,9 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
         self.active_peer_addr: Optional[Tuple[str, int]] = None #UDP Client ->PORT
         self.rnfr_path: Optional[str] = None #lưu đường dẫn cũ khi chạy lệnh đổi tên RNFR + RNTO
 
-    def send_reply(self, code: int):
+    def send_reply(self, code: int, extra: str = ""):
         """gửi mã phản hồi FTP qua TCP"""
-        msg = make_reply(code)
+        msg = make_reply(code, extra)
         self.control_sock.sendall(msg)
 
     def run(self):
@@ -227,7 +228,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                 f" Connected to: {self.client_addr[0]}:{self.client_addr[1]}\r\n"
                 f" Logged in as: {self.user if self.authenticated else 'Not logged in'}\r\n"
                 f" TYPE: Binary, MODE: {self.data_mode or 'None'}\r\n"
-                f"211 End of status."
+                f"211 End of status. \r\n"
             )
             self.control_sock.sendall(stat_info.encode("utf-8"))
         # 4. Data Connection Management
@@ -255,7 +256,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
 
             p1, p2 = port // 256, port % 256
             octets = server_ip.split(".") + [str(p1), str(p2)]
-            self.send_reply(227, f"Entering Passive Mode ({','.join(octets)}).")
+            self.send_reply(227, f"({','.join(octets)}).")
 
         elif cmd == "PORT":
             try:
@@ -287,6 +288,16 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
     # def _setup_rdt_channel() -> Tuple[socket.socket, Tuple[str, int]]:
     #     """Thiết lập kênh UDP và thực hiện RDT Handshake tương thích Client."""
     #     pass # Khai báo trợ giúp logic
+    @staticmethod
+    def format_size(size: int) -> str:
+        """ Chuyển đơn vị"""
+        for unit in ["B", "KB", "MB", "GB", "TB"]:
+            if size < 1024:
+                if unit == "B":
+                    return f"{size} {unit}"
+                return f"{size:.1f} {unit}"
+            size /= 1024
+        return f"{size:.1f} PB"
 
     def handle_data_transfer(self, cmd: str, arg: str):
         udp_sock = None
@@ -314,7 +325,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
             return
 
                 # Phản hồi 150 chấp nhận kết nối Data
-        self.send_reply(150, "File status okay; about to open data connection.")
+        self.send_reply(150)
 
         # Bắt đầu Handshake RDT trong khối try riêng để không sập Session
         try:
@@ -328,17 +339,62 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
             if udp_sock:
                 udp_sock.close()
             return
-
-
-
         # Truyền dữ liệu
         try:
             if cmd in ("LIST", "NLST"):
-                current_real_dir = safe_join(self.root_dir, self.cwd_virtual, "")
-                entries = os.listdir(current_real_dir)
+                current_real_dir = safe_join(self.root_dir, self.cwd_virtual,arg if arg else "")
+
+                if not os.path.isdir(current_real_dir):
+                    self.send_reply(550, "Directory not found. ")
+                    return
+
+                entries = []
+                try:
+                    for name in sorted(os.listdir(current_real_dir)):
+                        full_path = os.path.join(current_real_dir, name)
+
+                        try:
+                            st = os.stat(full_path)
+                        except OSError:
+                            continue
+                        if os.path.isdir(full_path):
+                            file_type = "directory"
+                            type_char = "d"
+                        elif os.path.islink(full_path):
+                            file_type = "link"
+                            type_char = "l"
+                        else:
+                            file_type = "file"
+                            type_char = "-"
+
+                        mode = st.st_mode
+                        perm = (
+                            ("r" if mode & 0o400 else "-") +
+                            ("w" if mode & 0o200 else "-") +
+                            ("x" if mode & 0o100 else "-") +
+                            ("r" if mode & 0o040 else "-") +
+                            ("w" if mode & 0o020 else "-") +
+                            ("x" if mode & 0o010 else "-") +
+                            ("r" if mode & 0o004 else "-") +
+                            ("w" if mode & 0o002 else "-") +
+                            ("x" if mode & 0o001 else "-")
+                        )
+                        permissions = type_char + perm
+                        size = st.st_size
+
+                        if cmd == "NLST":
+                            entries.append(name)
+                        else:
+                            size_str = self.format_size(size)
+                            line = f"{file_type:<10} {permissions} {size_str:>10} {name}"
+                            entries.append(line)
+
+                except Exception as e:
+                    self.send_reply(451, f"Failed to list directory: {e}")
+                    return
+
                 payload = "\r\n".join(entries).encode("utf-8")
-                
-                sender = SRSender(udp_sock, peer_addr, max_window=16)
+                sender = SRSender(udp_sock, peer_addr, max_window = 16)
                 sender.send(payload)
                 self.send_reply(226)
 
@@ -353,9 +409,9 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                 
                 sender = SRSender(udp_sock, peer_addr, max_window=16)
                 sender.send(file_bytes)
-                self.send_reply(226, "Transfer complete.")
+                self.send_reply(226)
 
-            elif cmd in ("STOR", "APPE"):          # ← thêm APPE
+            elif cmd in ("STOR", "APPE"):      
                 receiver = SRReceiver(udp_sock, max_window=16)
                 received_bytes = receiver.recv()
                 

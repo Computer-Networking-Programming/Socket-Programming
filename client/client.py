@@ -121,8 +121,8 @@ class HybridFTPClient:
 
     def _read_multiline(self) -> str:
         """
-        Doc nhieu dong reply (dung cho LIST / NLST).
-
+        #Doc nhieu dong reply (dung cho LIST / NLST).
+        #Giang: ->Đọc FTP multi-line (STAT, HELP, FEAT,...)
         Server gui theo mau:
             150 Opening...
             file1.txt
@@ -133,15 +133,22 @@ class HybridFTPClient:
             "226-"  → con dong tiep theo
             "226 "  → day la dong cuoi
         """
-        lines = [self._read_line()]          # Doc dong 150 dau tien
-        while True:
-            nxt = self._read_line()
-            lines.append(nxt)
-            # Neu gap dong co dang "xyz " (3 so + dau cach) → la dong ket thuc
-            if len(nxt) >= 3 and nxt[:3].isdigit() and nxt[3:4] == " ":
-                break
-        return "\r\n".join(lines)
+        first = self._read_line()
 
+        if len(first) < 4 or first[3] != "-":
+            return first
+
+        code = first[:3]
+        lines = [first]
+
+        while True:
+            line = self._read_line()
+            lines.append(line)
+
+            if line.startswith(code + " "):
+                break
+
+        return "\r\n".join(lines)
     # ------------------------------------------------------------------ #
     # Hàm xử lý tự động cho các lệnh FTP truyền dữ liệu (Data Transfer)
     # ------------------------------------------------------------------ #
@@ -441,7 +448,7 @@ class HybridFTPClient:
 
 
 # Các lệnh FTP bắt buộc phải qua kênh Data UDP
-DATA_COMMANDS = {"LIST", "NLST", "RETR", "STOR", "APPE", "STOU"}
+DATA_COMMANDS = {"LIST", "NLST", "RETR", "STOR", "APPE", "STOU", "STAT"}
 
 
 def repl(host: str, port: int):
@@ -489,7 +496,12 @@ def repl(host: str, port: int):
             client.execute_data_cmd(line)
         else:
             # Các lệnh Control thuần (USER, PASS, PWD, CWD, PASV, PORT, DELE, HASH,...)
-            print(client.send_cmd_raw(line).strip())
+            client.sock.sendall((line.strip() +"\r\n").encode())
+
+            if cmd_upper == "STAT":
+                print(client._read_multiline().strip())
+            else:
+                print(client._read_reply().strip())
 # ------------------------------------------------------------------ #
 # Diem vao chuong trinh
 # ------------------------------------------------------------------ #
