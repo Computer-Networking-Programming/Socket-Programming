@@ -63,7 +63,7 @@ def _print_progress(done: int, total: int, label: str = "progress"):
 # Hybrid FTP Client
 # ------------------------------------------------------------------ #
 class HybridFTPClient:
-    def __init__(self, host: str, port: int = 2121):
+    def __init__(self, host: str, port: int = 21):
         self.host = host
         self.port = port
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -357,7 +357,7 @@ def repl(host: str, port: int):
 if __name__ == "__main__":
     # Default to localhost if no argument given
     host = sys.argv[1] if len(sys.argv) >= 2 else "127.0.0.1"
-    port = int(sys.argv[2]) if len(sys.argv) >= 3 else 2121
+    port = int(sys.argv[2]) if len(sys.argv) >= 3 else 21
 
     print(f"Connecting to {host}:{port} ...")
     try:
