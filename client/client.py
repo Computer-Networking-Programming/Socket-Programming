@@ -17,6 +17,14 @@ import socket           # Tao socket TCP (control) va UDP (data)
 import sys              # Dung sys.stdout de in progress bar, sys.argv de lay tham so
 from typing import Optional, Tuple  # Goitype hint cho de doc code
 
+try:
+    from colorama import init, Fore, Style
+    init(autoreset=True)
+except ImportError:
+    class Fore:
+        GREEN = RED = YELLOW = CYAN = MAGENTA = BLUE = WHITE = RESET = ""
+    class Style:
+        BRIGHT = RESET_ALL = ""
 # ------------------------------------------------------------------ #
 # Sua duong dan import de Python tim thay thu muc common/
 # ------------------------------------------------------------------ #
@@ -46,12 +54,54 @@ from common.rdt import (
 # ------------------------------------------------------------------ #
 # Tu dien toan cuc luu % cua lan in gan nhat theo tung label.
 # Muc dich: tranh in di in lai cung mot so % len man hinh.
+
 _last_progress = {}
 
 def _print_progress(done: int, total: int, label: str = "progress"):
-    pass
+    """
+    In 1 dòng progress, ghi đè tại chỗ (\r).
+    Chỉ in lại khi % thay đổi.
+    """
+    if total is None or total <= 0:
+        total = max(done, 1)
 
+    # Tránh hiện 100% giả khi chưa biết tổng (receiver chưa nhận FIN)
+    if done > 0 and done == total and label == "download":
+        # có thể là ước lượng tạm – vẫn cho hiện
+        pass
 
+    pct = min(100, int(done * 100 / total)) if total else 0
+
+    # Chỉ cập nhật khi % đổi (tránh spam)
+    key = label
+    if _last_progress.get(key) == pct and pct < 100:
+        return
+    _last_progress[key] = pct
+
+    bar_len = 30
+    filled = int(bar_len * pct / 100)
+    bar = "█" * filled + "░" * (bar_len - filled)
+
+    # \r = ghi đè cùng 1 dòng, không xuống dòng
+    sys.stdout.write(
+        f"\r  {Fore.GREEN}{label:8} [{bar}] {pct:3d}% ({done}/{total}){Style.RESET_ALL}   "
+    )
+    sys.stdout.flush()
+
+    if pct >= 100:
+        sys.stdout.write("\n")
+        _last_progress[key] = -1   # reset cho lần sau
+
+def _color_reply(reply: str) -> str:
+    """Tô màu reply theo mã FTP (2xx xanh, 1xx/3xx vàng, 4xx/5xx đỏ)."""
+    code = reply[:3] if len(reply) >= 3 else ""
+    if code.startswith("2"):
+        return Fore.GREEN + reply + Style.RESET_ALL
+    if code.startswith("1") or code.startswith("3"):
+        return Fore.YELLOW + reply + Style.RESET_ALL
+    if code.startswith("4") or code.startswith("5"):
+        return Fore.RED + reply + Style.RESET_ALL
+    return reply
 # ------------------------------------------------------------------ #
 # Class HybridFTPClient – toan bo logic client
 # ------------------------------------------------------------------ #
@@ -85,7 +135,20 @@ class HybridFTPClient:
         self.type_mode = "I"
 
         # Server FTP luon gui dong 220 Service ready ngay khi accept → doc luon
-        print(self._read_reply().strip())
+        print(_color_reply(self._read_reply().strip()))
+
+    def _drain_replies(self, timeout=0.3):
+        """Đọc bỏ mọi reply còn sót trong buffer control channel."""
+        self.sock.settimeout(timeout)
+        try:
+            while True:
+                line = self._read_line()
+                if not line:
+                    break
+        except Exception:
+            pass
+        finally:
+            self.sock.settimeout(30.0)
 
     # -------------------- Control channel helpers -------------------- #
     def _read_line(self) -> str:
@@ -152,6 +215,10 @@ class HybridFTPClient:
         cmd = parts[0].upper()
         arg = parts[1] if len(parts) > 1 else ""
 
+        if cmd in ("STOR", "APPE", "STOU"):
+            if not arg or not os.path.isfile(arg):
+                print(f" ! Local file not found: {arg}")
+                return
         try:
             udp, peer_hint = self._open_data_channel()
         except Exception as e:
@@ -159,12 +226,14 @@ class HybridFTPClient:
             return
 
         reply150 = self.send_cmd_raw(line)
-        print(reply150.strip())
+        print(_color_reply(reply150.strip()))
 
         if not reply150.startswith("1"):
             udp.close()
             return
 
+        data = None
+        transfer_ok = False
         try:
             peer = self._handshake(udp, peer_hint)
 
@@ -172,6 +241,7 @@ class HybridFTPClient:
                 receiver = SRReceiver(udp, max_window=16)
                 data = receiver.recv()
                 print(data.decode("utf-8", errors="ignore"))
+                transfer_ok = True 
 
             elif cmd == "RETR":
                 receiver = SRReceiver(udp, max_window=16)
@@ -179,26 +249,42 @@ class HybridFTPClient:
                 local_name = arg or "downloaded_file"
                 with open(local_name, "wb") as f:
                     f.write(data)
+                transfer_ok = True
 
             elif cmd in ("STOR", "APPE", "STOU"):
-                if not os.path.isfile(arg):
-                    print(f"  ! Local file not found: {arg}")
-                    udp.close()
-                    return
                 with open(arg, "rb") as f:
                     data = f.read()
-
                 sender = SRSender(udp, peer, max_window=16)
                 sender.send(data, progress_cb=lambda d, t: _print_progress(d, t, "upload"))
+                transfer_ok = True
 
-            print(self._read_reply().strip())   # 226
+            try:
+                print(_color_reply(self._read_reply().strip()))
+            except Exception:
+                    pass
+
+            if transfer_ok and cmd in ("RETR", "STOR", "APPE", "STOU") and data is not None:
+                local_hash = hashlib.sha256(data).hexdigest()
+                try:
+                    remote_hash_reply = self.send_cmd(f"HASH {arg}")
+                    self._compare_hash(local_hash, remote_hash_reply)
+                except Exception as e:
+                    print(f"  ! Hash check failed: {e}")
 
         except HandshakeError as e:
             print(f"  ! Handshake failed: {e}")
+            try: self._read_reply()
+            except Exception: pass
         except TransferAborted:
             print("  ! Transfer aborted")
+            try: self._read_reply()
+            except Exception: pass
         except Exception as e:
             print(f"  ! Data transfer error: {e}")
+            try:
+                self._read_reply()
+            except Exception:
+                pass
         finally:
             udp.close()
 
@@ -288,14 +374,14 @@ class HybridFTPClient:
             return
 
         cmd_str = f"LIST {arg}".strip()
-        print(self.send_cmd(cmd_str).strip())
+        print(_color_reply(self.send_cmd(cmd_str).strip()))
 
         try:
             peer = self._handshake(udp, peer_hint)
             receiver = SRReceiver(udp, max_window=16)
             data = receiver.recv()
             print(data.decode("utf-8", errors="ignore"))
-            print(self._read_reply().strip())  # Read 226
+            print(_color_reply(self._read_reply().strip()))  # Read 226
         except Exception as e:
             print(f"  ! List error: {e}")
         finally:
@@ -337,7 +423,7 @@ class HybridFTPClient:
 
         # Gui lenh STOR tren control channel (TCP)
         reply150 = self.send_cmd(f"STOR {remote_name}")
-        print(reply150.strip())
+        print(_color_reply(reply150.strip()))
 
         try:
             # Bat tay truoc khi truyen du lieu
@@ -381,7 +467,7 @@ class HybridFTPClient:
             return
 
         # Gui lenh RETR tren control channel
-        print(self.send_cmd(f"RETR {remote_name}").strip())
+        print(_color_reply(self.send_cmd(f"RETR {remote_name}").strip()))
 
         try:
             peer = self._handshake(udp, peer_hint)
@@ -395,7 +481,7 @@ class HybridFTPClient:
                 f.write(data)
 
             # Doc reply 226
-            print(self._read_reply().strip())
+            print(_color_reply(self._read_reply().strip()))
         except HandshakeError as e:
             print(f"  ! Handshake failed: {e}")
             return
@@ -415,15 +501,15 @@ class HybridFTPClient:
 
     @staticmethod
     def _compare_hash(local_hash: str, remote_hash_reply: str):
-        print(f"  {remote_hash_reply.strip()}")
+        print(f" " + _color_reply(remote_hash_reply.strip()))
         upper = remote_hash_reply.upper()
 
         if "SHA256" in upper or "MD5" in upper:
             remote_hash = remote_hash_reply.strip().split()[-1]
             if remote_hash.lower() == local_hash.lower():
-                print(f"  ✓ Integrity verified (SHA-256 matched)")
+                print(Fore.GREEN + Style.BRIGHT + "  ✓ Integrity verified (SHA-256 matched)" + Style.RESET_ALL)
             else:
-                print(f"  ✗ INTEGRITY MISMATCH!")
+                print(Fore.RED + Style.BRIGHT + "  ✗ INTEGRITY MISMATCH!" + Style.RESET_ALL)
                 print(f"    local : {local_hash}")
                 print(f"    remote: {remote_hash}")
         else:
@@ -431,18 +517,32 @@ class HybridFTPClient:
 
 
 # Các lệnh FTP bắt buộc phải qua kênh Data UDP
-DATA_COMMANDS = {"LIST", "NLST", "RETR", "STOR", "APPE", "STOU", "STAT"}
+DATA_COMMANDS = {"LIST", "NLST", "RETR", "STOR", "APPE", "STOU"}
 
 
 def repl(host: str, port: int):
     client = HybridFTPClient(host, port)
-    print("=" * 60)
-    print("  FTP Hybrid FTP Client (Approved Commands Only)")
-    print("=" * 60)
+    print()
+    # Độ rộng bên trong khung = 58 ký tự (không tính 2 dấu ║)
+    INNER = 58
+
+    def box_line(text: str) -> str:
+        """Căn text vừa khít INNER cột, không bị lệch."""
+        # Cắt nếu dài quá, pad nếu ngắn
+        text = text[:INNER].ljust(INNER)
+        return Fore.CYAN + Style.BRIGHT + "║" + text + "║"
+
+    print(Fore.CYAN + Style.BRIGHT + "╔" + "═" * INNER + "╗")
+    print(box_line("HYBRID FTP CLIENT  •  TCP + UDP/RDT".center(INNER)))
+    print(Fore.CYAN + Style.BRIGHT + "╠" + "═" * INNER + "╣")
+    print(box_line(f"  Server : {host}:{port}"))
+    print(Fore.CYAN + Style.BRIGHT + "╚" + "═" * INNER + "╝")
+    print(Fore.YELLOW + "  Type HELP for commands  |  QUIT to exit")
+    print()
 
     while True:
         try:
-            line = input("FTP> ").strip()
+            line = input(Fore.CYAN + Style.BRIGHT + "FTP" + Fore.WHITE + "> " + Style.RESET_ALL).strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break
@@ -456,7 +556,8 @@ def repl(host: str, port: int):
         # Nếu là lệnh QUIT -> Thoát
         if cmd_upper == "QUIT":
             try:
-                print(client.send_cmd_raw("QUIT").strip())
+                client._drain_replies()
+                print(_color_reply(client.send_cmd_raw("QUIT").strip()))
             except Exception:
                 pass
             break
@@ -466,12 +567,13 @@ def repl(host: str, port: int):
             # MODE S = Stream (mặc định), nhưng project dùng passive/active
             # tạm thời map MODE → passive
             client.mode = "passive"
-            print(client.send_cmd_raw(line).strip())
+            print(_color_reply(client.send_cmd_raw(line).strip()))
             continue
         elif cmd_upper == "PORT":
             client.mode = "active"
             # vẫn gửi lệnh PORT thật lên server
-            print(client.send_cmd_raw(line).strip())
+            print("200 Switching to Active mode.")
+            print(" (Client will send real PORT automatically on next da command)")
             continue
 
         # Nếu lệnh thuộc nhóm truyền Data (LIST, RETR, STOR, ...) -> Gọi hàm xử lý Data
@@ -481,10 +583,10 @@ def repl(host: str, port: int):
             # Các lệnh Control thuần (USER, PASS, PWD, CWD, PASV, PORT, DELE, HASH,...)
             client.sock.sendall((line.strip() +"\r\n").encode())
 
-            if cmd_upper == "STAT":
-                print(client._read_multiline().strip())
+            if cmd_upper in ("STAT", "HELP"):
+                print(_color_reply(client._read_multiline().strip()))
             else:
-                print(client._read_reply().strip())
+                print(_color_reply(client._read_reply().strip()))
 # ------------------------------------------------------------------ #
 # Diem vao chuong trinh
 # ------------------------------------------------------------------ #

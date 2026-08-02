@@ -39,9 +39,9 @@ FTP_CODES = {
     # Data Connection & File Transfer
     # Opening, using, and closing the data connection.
     125: "Data connection already open; transfer starting.",
-    150: "File status okay; about to open data connection.",
+    150: "File status okay, open data connection.",
     225: "No transfer in progress; nothing to abort.",
-    226: "Closing data connection. Transfer complete.",
+    226: "Transfer complete.",
     227: "Entering Passive Mode.",
     425: "Cannot open data connection.",
     426: "Connection closed; transfer aborted.",

@@ -554,12 +554,12 @@ class SRReceiver:
 
                 # Update receiving progress
                 if progress_cb:
-                    progress_cb(
-                        expected,
-                        (last_seq + 1)
-                        if last_seq is not None
-                        else expected
-                    )
+                    # Chưa biết last_seq → hiện số gói đã nhận, total tạm = max(expected, 1)
+                    # Đã biết last_seq → hiện đúng %
+                    if last_seq is not None:
+                        progress_cb(expected, last_seq + 1)
+                    else:
+                        progress_cb(expected, max(expected + 4, 8))  # ước lượng tạm, không ép 100%
 
             # Stop when all packets up to the FIN packet are received
             if last_seq is not None and expected > last_seq:
