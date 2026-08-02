@@ -245,7 +245,7 @@ class ClientSession: #lớp quản lý phiên kết nối - riêng biệt
                 try:
                     target = safe_join(self.root_dir, self.cwd_virtual, arg)
                     if not os.path.exists(target):
-                        slef.send_reply(550, "File or directory not found.")
+                        self.send_reply(550, "File or directory not found.")
                         return
                     st = os.stat(target)
                     is_dir = os.path.isdir(target)
