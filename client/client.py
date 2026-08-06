@@ -74,18 +74,18 @@ from common.utils import to_net_ascii, from_net_ascii
 console = Console() if HAS_RICH else None
 
 # File-type → (color) for LIST table
-FILE_STYLES: Dict[str,  str] = {
-    "folder": ("yellow"),
-    "pdf":    ("bright_red"),
-    "image":  ("magenta"),
-    "video":  ("bright_blue"),
-    "audio":  ("cyan"),
-    "zip":    ("green"),
-    "csv":    ("cyan"),
-    "exe":    ("red"),
-    "code":   ("white"),
-    "text":   ("white"),
-    "other":  ("white"),
+FILE_STYLES: Dict[str, Tuple[str, str]] = {
+    "folder": ("[DIR]", "yellow"),
+    "pdf":    ("[PDF]", "bright_red"),
+    "image":  ("[IMG]", "magenta"),
+    "video":  ("[VID]", "bright_blue"),
+    "audio":  ("[AUD]", "cyan"),
+    "zip":    ("[ZIP]", "green"),
+    "csv":    ("[CSV]", "cyan"),
+    "exe":    ("[BIN]", "red"),
+    "code":   ("[SRC]", "white"),
+    "text":   ("[TXT]", "white"),
+    "other":  ("[FILE]", "white"),
 }
 
 EXT_MAP = {
@@ -237,9 +237,6 @@ class HybridFTPClient:
             + Text(" for commands  |  ", style="dim")
             + Text("QUIT", style="bold yellow")
             + Text(" to exit", style="dim")
-        )
-        console.print(
-            Text("  mode active|passive  |  TYPE A|I  |  ABOR to abort transfer", style="dim")
         )
         console.print()
 
@@ -486,7 +483,7 @@ class HybridFTPClient:
             show_lines=False,
             pad_edge=False,
         )
-        table.add_column("#", style="dim", width=4, justify="right")
+        table.add_column("No.", style="dim", width=4, justify="right")
         table.add_column("Name", style="bright_white", min_width=28, overflow="fold")
         table.add_column("Type", style="dim", width=8)
         table.add_column("Size", justify="right", width=10)
