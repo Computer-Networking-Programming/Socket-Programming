@@ -58,7 +58,7 @@ class HybridFTPClient:
     type_mode    : "I" (binary) | "A" (ASCII)
     """
 
-    def __init__(self, host: str, port: int = 21):
+    def __init__(self, host: str, port: int = 2121):
         self.host         = host
         self.port         = port
         self.mode         = "passive"
@@ -796,7 +796,7 @@ def repl(host: str, port: int):
 # ── Entry point ────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     host = sys.argv[1] if len(sys.argv) >= 2 else "127.0.0.1"
-    port = int(sys.argv[2]) if len(sys.argv) >= 3 else 21
+    port = int(sys.argv[2]) if len(sys.argv) >= 3 else 2121
     if HAS_RICH:
         console.print(f"[dim]Connecting to {host}:{port} …[/]")
     else:

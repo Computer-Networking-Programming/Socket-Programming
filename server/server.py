@@ -23,7 +23,7 @@ class FTPServer:
     Mỗi kết nối mới được xử lý trong một daemon thread độc lập.
     """
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 21, root_dir: str = None):
+    def __init__(self, host: str = "127.0.0.1", port: int = 2121, root_dir: str = None):
         self.host     = host
         self.port     = port
         self.root_dir = root_dir or os.path.join(PROJECT_ROOT, "server_root")
@@ -59,5 +59,5 @@ class FTPServer:
 
 if __name__ == "__main__":
     host = sys.argv[1] if len(sys.argv) >= 2 else "127.0.0.1"
-    port = int(sys.argv[2]) if len(sys.argv) >= 3 else 21
+    port = int(sys.argv[2]) if len(sys.argv) >= 3 else 2121
     FTPServer(host=host, port=port).start()
