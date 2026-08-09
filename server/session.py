@@ -137,7 +137,7 @@ class ClientSession:
         self._log("***", "Session started")
         _register_session(self.client_addr, self)
         self.send_reply(220)
-        buf = b" "
+        buf = b""
 
         while True:
             try:
@@ -163,7 +163,7 @@ class ClientSession:
                     self.dispatch(cmd, arg)
                     if cmd == "QUIT":
                         self._log("***", "Client quit")
-                        self.cleanup()
+                        self._cleanup()
                         return
             except socket.timeout:
                 # Idle timeout → giữ session, không ngắt
@@ -231,9 +231,9 @@ class ClientSession:
             self.send_reply(215, "UNIX Type: L8")  # [THÊM MỚI]
         elif cmd == "PWD":
             try:
-                real_path = safe_join(self.root_dir, self.cwd_virtual, "")
+                self.send_reply(257, f'"{self.cwd_virtual}" is current directory.')
             except PermissionError:
-                real_path = self.root_dir
+                self.send_reply(550, "Failed to get current directory.")
             self.send_reply(257, f'"{real_path}" is current directory.')
         elif cmd == "CWD":
             self._cmd_cwd(arg)
@@ -684,4 +684,4 @@ class ClientSession:
             else:
                 self.send_reply(226)
             self._log("***", f"Transfer done: {cmd} {arg}")
-    _print_session_table()   # ← Status về Idle
+        _print_session_table()   # ← Status về Idle

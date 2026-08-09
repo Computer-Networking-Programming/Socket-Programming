@@ -454,13 +454,20 @@ class HybridFTPClient:
 
             # SHA-256 integrity check
             local_hash = hashlib.sha256(result["data"]).hexdigest()
-            try:
-                remote_reply = self.send_cmd(f"HASH {result['remote_name']}")
-                show_integrity(local_hash, remote_reply)
-            except Exception as exc:
-                msg = f"  ! Hash check failed: {exc}"
-                if HAS_RICH: console.print(f"[yellow]{msg}[/]")
-                else:        print(msg)
+            hash_name = result["remote_name"]
+            if cmd == "STOU":
+                if HAS_RICH:
+                    console.print("[yellow]  ! STOU: skipping HASH check (filename may have been changed by server)[/]")
+                else:
+                    print("  ! STOU: skipping HASH check (filename may have been changed by server)")
+            else:
+                try:
+                    remote_reply = self.send_cmd(f"HASH {hash_name}")
+                    show_integrity(local_hash, remote_reply)
+                except Exception as exc:
+                    msg = f"  ! Hash check failed: {exc}"
+                    if HAS_RICH: console.print(f"[yellow]{msg}[/]")
+                    else:        print(msg)
 
     # ── Prompt ────────────────────────────────────────────────────────────────
     def _prompt(self) -> str:
