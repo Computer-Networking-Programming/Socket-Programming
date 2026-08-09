@@ -31,7 +31,7 @@ FTP_CODES: Dict[int, str] = {
     425: "Cannot open data connection.",
     426: "Connection closed; transfer aborted.",
     250: "Requested file action completed.",
-    257: "Path created.",
+    257: "",
     350: "Requested file action pending further information.",
     450: "Requested file action not taken; file unavailable.",
     451: "Requested action aborted. Local error.",
@@ -48,9 +48,14 @@ def get_message(code: int) -> str:
 
 
 def make_reply(code: int, extra: str = "") -> bytes:
-    message = get_message(code)
+    """
+    - Có extra  → chỉ dùng extra (không ghép text mặc định)
+    - Không extra → dùng text trong FTP_CODES
+    """
     if extra:
-        message = f"{message} {extra}".strip() if message else extra
+        message = extra
+    else:
+        message = get_message(code)
     return f"{code} {message}\r\n".encode("utf-8")
 
 
