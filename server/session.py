@@ -1,15 +1,6 @@
 """
 server/session.py
 Xử lý phiên FTP cho từng client (một thread/client).
-
-[THAY ĐỔI so với bản gốc]
-  - Tách _build_list_payload()   → method riêng (thay vì code lồng trong worker)
-  - Tách _generate_stou_name()   → method riêng
-  - Tách _prepare_upload_path()  → method riêng
-  - worker() trong handle_data_transfer() gọi các method trên → dễ test
-  - Thêm lệnh SYST (trả về "215 UNIX Type: L8")
-  - Sửa lỗi: STOU với arg rỗng dùng tên "upload" thay vì crash
-  - [GIỮ NGUYÊN] toàn bộ ABOR poll loop, handshake, SR sender/receiver
 """
 import os
 import socket
@@ -225,7 +216,10 @@ class ClientSession:
             else:
                 self.send_reply(225, "No transfer in progress.")
             return
-
+        if cmd == "HELP":
+            self._cmd_help(arg)
+            return 
+        
         if not self.authenticated:
             self.send_reply(530)
             return
@@ -274,8 +268,6 @@ class ClientSession:
             self._cmd_port(arg)
         elif cmd in ("LIST", "NLST", "STOR", "RETR", "APPE", "STOU"):
             self.handle_data_transfer(cmd, arg)
-        elif cmd == "HELP":
-            self._cmd_help(arg)
         else:
             self.send_reply(502)
 
