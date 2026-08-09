@@ -197,16 +197,20 @@ class ClientSession:
     def dispatch(self, cmd: str, arg: str):  # noqa: C901
         # ── Lệnh không cần auth ──────────────────────────────────────────
         if cmd == "USER":
-            self.user = arg
+            self.user = arg.strip()
+            self.authenticated = False      
+            self.rnfr_path = None
             self.send_reply(331)
+            _print_session_table()
             return
         if cmd == "PASS":
             if self.user in USERS and USERS[self.user] == arg:
                 self.authenticated = True
                 self.send_reply(230)
-                _print_session_table()
             else:
+                self.authenticated = False
                 self.send_reply(530)
+            _print_session_table()
             return
         if cmd == "QUIT":
             self.send_reply(221)
@@ -219,7 +223,7 @@ class ClientSession:
                 self.abort_event.set()
                 self.send_reply(226, "Abort processed.")
             else:
-                self.send_reply(226, "No transfer in progress.")
+                self.send_reply(225, "No transfer in progress.")
             return
 
         if not self.authenticated:
@@ -234,15 +238,16 @@ class ClientSession:
                 self.send_reply(257, f'"{self.cwd_virtual}" is current directory.')
             except PermissionError:
                 self.send_reply(550, "Failed to get current directory.")
-            self.send_reply(257, f'"{real_path}" is current directory.')
         elif cmd == "CWD":
             self._cmd_cwd(arg)
         elif cmd == "CDUP":
             self._cmd_cdup()
         elif cmd == "MKD":
             self._cmd_mkd(arg)
-        elif cmd in ("RMD", "DELE"):
-            self._cmd_delete(arg)
+        elif cmd == "RMD":
+            self._cmd_rmd(arg)
+        elif cmd == "DELE":
+            self._cmd_dele(arg)
         elif cmd == "RNFR":
             self._cmd_rnfr(arg)
         elif cmd == "RNTO":
@@ -259,7 +264,10 @@ class ClientSession:
             self._cmd_type(arg)
         elif cmd == "MODE":
             m = arg.upper().strip()
-            self.send_reply(200 if m in ("S", "") else 504, "Only Stream mode supported.")
+            if m == "S" or m == "":
+                self.send_reply(200, "MODE S (Stream) selected.")
+            else:
+                self.send_reply(504, "MODE B/C are not supported; RDT uses stream mode.")
         elif cmd == "PASV":
             self._cmd_pasv()
         elif cmd == "PORT":
@@ -299,19 +307,34 @@ class ClientSession:
         except Exception:
             self.send_reply(550, "Create directory failed.")
 
-    def _cmd_delete(self, arg: str):
+    def _cmd_rmd(self, arg: str):
         try:
             target = safe_join(self.root_dir, self.cwd_virtual, arg)
-            if os.path.isdir(target):
-                os.rmdir(target)
-            elif os.path.isfile(target):
-                os.remove(target)
-            else:
-                self.send_reply(550, "Not found.")
+            if not os.path.isdir(target):
+                self.send_reply(550, "Directory not found.")
                 return
+            if os.listdir(target):
+                self.send_reply(550, "Directory not empty.")
+                return
+            os.rmdir(target)
             self.send_reply(250)
-        except Exception as exc:
-            self.send_reply(550, f"Delete failed: {exc}")
+        except PermissionError:
+            self.send_reply(550, "Access denied.")
+        except OSError as exc:
+            self.send_reply(550, f"RMD failed: {exc}")
+
+    def _cmd_dele(self, arg: str):
+        try:
+            target = safe_join(self.root_dir, self.cwd_virtual, arg)
+            if not os.path.isfile(target):
+                self.send_reply(550, "File not found.")
+                return
+            os.remove(target)
+            self.send_reply(250)
+        except PermissionError:
+            self.send_reply(550, "Access denied.")
+        except OSError as exc:
+            self.send_reply(550, f"DELE failed: {exc}")
 
     def _cmd_rnfr(self, arg: str):
         try:
@@ -328,13 +351,17 @@ class ClientSession:
         if not self.rnfr_path:
             self.send_reply(503, "Bad sequence (missing RNFR).")
             return
+        old_path = self.rnfr_path
+        self.rnfr_path = None          # ← reset ngay
         try:
-            target         = safe_join(self.root_dir, self.cwd_virtual, arg)
-            os.rename(self.rnfr_path, target)
-            self.rnfr_path = None
+            target = safe_join(self.root_dir, self.cwd_virtual, arg)
+            if os.path.exists(target):
+                self.send_reply(550, "Target already exists.")
+                return
+            os.rename(old_path, target)
             self.send_reply(250)
-        except Exception:
-            self.send_reply(550, "Rename failed.")
+        except Exception as exc:
+            self.send_reply(550, f"Rename failed: {exc}")
 
     def _cmd_size(self, arg: str):
         try:
@@ -409,9 +436,11 @@ class ClientSession:
             try: self.pasv_sock.close()
             except Exception: pass
         self.pasv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.pasv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.pasv_sock.bind(("0.0.0.0", 0))
         port = self.pasv_sock.getsockname()[1]
         self.data_mode = "passive"
+        self.active_peer = None
         _print_session_table()
         try:
             server_ip = self.control_sock.getsockname()[0]
@@ -424,16 +453,60 @@ class ClientSession:
         self.send_reply(227, f"({','.join(octets)}).")
 
     def _cmd_port(self, arg: str):
+        """
+        FTP PORT command.
+        Syntax: PORT h1,h2,h3,h4,p1,p2
+        """
         try:
-            parts             = arg.split(",")
-            ip                = ".".join(parts[:4])
-            port              = int(parts[4]) * 256 + int(parts[5])
-            self.active_peer  = (ip, port)
-            self.data_mode    = "active"
+            if not arg or not arg.strip():
+                self.send_reply(501, "Syntax: PORT h1,h2,h3,h4,p1,p2")
+                return
+
+            parts = [p.strip() for p in arg.split(",")]
+            if len(parts) != 6:
+                self.send_reply(501, "Invalid PORT parameter.")
+                return
+
+            try:
+                values = [int(p) for p in parts]
+            except ValueError:
+                self.send_reply(501, "Invalid PORT parameter.")
+                return
+
+            if any(v < 0 or v > 255 for v in values):
+                self.send_reply(501, "Invalid PORT parameter.")
+                return
+
+            h1, h2, h3, h4, p1, p2 = values
+            ip = f"{h1}.{h2}.{h3}.{h4}"
+            port = p1 * 256 + p2
+
+            if not (1 <= port <= 65535):
+                self.send_reply(501, "Invalid PORT number.")
+                return
+
+            # Đóng PASV cũ nếu có
+            if self.pasv_sock:
+                try:
+                    self.pasv_sock.close()
+                except Exception:
+                    pass
+                self.pasv_sock = None
+
+            self.active_peer = (ip, port)
+            self.data_mode = "active"
             _print_session_table()
-            self.send_reply(200, "PORT command successful.")
-        except Exception:
-            self.send_reply(501, "Invalid PORT parameter.")
+            self.send_reply(
+                200,
+                f"PORT command successful. Data endpoint {ip}:{port}"
+            )
+
+        except Exception as exc:
+            self._log("***", f"PORT handling error: {exc}")
+            try:
+                self.send_reply(501, "Invalid PORT parameter.")
+            except Exception:
+                pass
 
     def _cmd_help(self, arg: str):
         if arg:
@@ -476,6 +549,7 @@ class ClientSession:
                 self.send_reply(425, "Use PORT first.")
                 return None, None
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR,1) # giúp socket lifecycle ổn định
             sock.bind(("0.0.0.0", 0))
             return sock, False
         self.send_reply(425, "Use PASV or PORT first.")

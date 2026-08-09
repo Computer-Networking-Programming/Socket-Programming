@@ -133,15 +133,55 @@ class HybridFTPClient:
           - peer_hint = (ip, port) → active handshake (client gọi trước)
         """
         if self.mode == "active":
-            udp    = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            udp.bind(("0.0.0.0", 0))
-            my_ip  = self.sock.getsockname()[0] or "127.0.0.1"
-            if my_ip.startswith("127.") or my_ip == "0.0.0.0":
-                my_ip = "127.0.0.1"
-            p1, p2 = divmod(udp.getsockname()[1], 256)
-            octets = my_ip.split(".") + [str(p1), str(p2)]
-            self.send_cmd(f"PORT {','.join(octets)}")
-            return udp, None
+            udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+            try:
+                # Client mở UDP port ngẫu nhiên
+                udp.bind(("0.0.0.0", 0))
+
+                local_port = udp.getsockname()[1]
+
+                # IP của control connection
+                my_ip = self.sock.getsockname()[0]
+
+                if not my_ip or my_ip == "0.0.0.0":
+                    my_ip = "127.0.0.1"
+
+                # FTP PORT: p = p1 * 256 + p2
+                p1, p2 = divmod(local_port, 256)
+
+                octets = my_ip.split(".") + [
+                    str(p1),
+                    str(p2)
+                ]
+
+                port_command = f"PORT {','.join(octets)}"
+                print_reply(f">>> {port_command}")
+                # Hiển thị command để debug/demo
+                if HAS_RICH:
+                    console.print(
+                        f"[cyan]  → {port_command}[/]"
+                    )
+                else:
+                    print(f"  → {port_command}")
+
+                # Gửi PORT qua TCP control channel
+                reply = self.send_cmd(port_command)
+
+                # Hiển thị server reply
+                print_reply(reply)
+
+                # Server phải accept PORT
+                if not reply.startswith("200"):
+                    raise RuntimeError(
+                        f"PORT rejected by server: {reply}"
+                    )
+
+                return udp, None
+
+            except Exception:
+                udp.close()
+                raise
 
         # Passive mode
         reply  = self.send_cmd("PASV")
@@ -285,9 +325,13 @@ class HybridFTPClient:
             if HAS_RICH: console.print(f"[bright_red]{msg}[/]")
             else:        print(msg)
             return
+        protocol_line = line
+        if cmd == "STOU":
+            protocol_line = "STOU"          # chỉ gửi "STOU", không gửi tên file
 
+        reply150 = self.send_cmd(protocol_line)
         # Gửi lệnh → server trả 150
-        reply150 = self.send_cmd(line)
+        #reply150 = self.send_cmd(line)
         print_reply(reply150)
         if not reply150.startswith("1"):
             udp.close()
@@ -453,21 +497,61 @@ class HybridFTPClient:
                                   result["bytes"], result["elapsed"])
 
             # SHA-256 integrity check
-            local_hash = hashlib.sha256(result["data"]).hexdigest()
             hash_name = result["remote_name"]
+
             if cmd == "STOU":
+                # STOU: server có thể đổi tên file → bỏ qua so sánh
                 if HAS_RICH:
-                    console.print("[yellow]  ! STOU: skipping HASH check (filename may have been changed by server)[/]")
+                    console.print(
+                        "[yellow]  ! STOU: skipping HASH check "
+                        "(filename may have been changed by server)[/]"
+                    )
                 else:
-                    print("  ! STOU: skipping HASH check (filename may have been changed by server)")
+                    print(
+                        "  ! STOU: skipping HASH check "
+                        "(filename may have been changed by server)"
+                    )
+
+            elif cmd == "APPE":
+                # APPE: local data chỉ là phần append,
+                # không so sánh local_hash với full remote file
+                try:
+                    remote_reply = self.send_cmd(f"HASH {hash_name}")
+                    print_reply(remote_reply.strip())
+                    if HAS_RICH:
+                        console.print(
+                            "[dim]  (APPE: showing remote SHA-256 only; "
+                            "local chunk is not the full file)[/]"
+                        )
+                    else:
+                        print(
+                            "  (APPE: showing remote SHA-256 only; "
+                            "local chunk is not the full file)"
+                        )
+                except Exception as exc:
+                    msg = f"  ! Hash check failed: {exc}"
+                    if HAS_RICH:
+                        console.print(f"[yellow]{msg}[/]")
+                    else:
+                        print(msg)
+
             else:
+                # STOR / RETR integrity check
+                # TYPE A + STOR: client gửi bản to_net_ascii (CRLF),
+                # server lưu bản from_net_ascii (LF) → phải hash đúng bản trên đĩa.
+                data_for_hash = result["data"]
+                if cmd == "STOR" and self.type_mode == "A":
+                    data_for_hash = from_net_ascii(result["data"])
+                local_hash = hashlib.sha256(data_for_hash).hexdigest()
                 try:
                     remote_reply = self.send_cmd(f"HASH {hash_name}")
                     show_integrity(local_hash, remote_reply)
                 except Exception as exc:
                     msg = f"  ! Hash check failed: {exc}"
-                    if HAS_RICH: console.print(f"[yellow]{msg}[/]")
-                    else:        print(msg)
+                    if HAS_RICH:
+                        console.print(f"[yellow]{msg}[/]")
+                    else:
+                        print(msg)
 
     # ── Prompt ────────────────────────────────────────────────────────────────
     def _prompt(self) -> str:
@@ -556,8 +640,14 @@ def input_with_pass_mask(prompt: str) -> str:
 # ── REPL ───────────────────────────────────────────────────────────────────────
 def repl(host: str, port: int):
     """Vòng lặp tương tác chính (Read-Eval-Print-Loop)."""
-    client = HybridFTPClient(host, port)
-
+    #client = HybridFTPClient(host, port)
+    try:
+        client = HybridFTPClient(host, port)
+    except Exception as exc:
+        msg = f"Cannot connect to {host}:{port}: {exc}"
+        if HAS_RICH: console.print(f"[bright_red]{msg}[/]")
+        else:        print(msg)
+        return
     while True:
         try:
             # Dùng mask để ẩn mật khẩu ngay sau PASS
@@ -573,7 +663,9 @@ def repl(host: str, port: int):
             if HAS_RICH: console.print()
             else:        print()
             break
-
+        except Exception as exc:
+            # Bắt lỗi nhập liệu bàn phím nếu có
+            continue
         if not line:
             continue
 
@@ -613,9 +705,13 @@ def repl(host: str, port: int):
             else:        os.system("cls" if os.name == "nt" else "clear")
             show_welcome(client.host, client.port, client.mode, client.type_mode)
             continue
-
-        if cmd_upper in ("HELP", "?"):
+        if cmd_upper == "?":
             show_help()
+            continue
+        if cmd_upper == "HELP":
+            client.sock.sendall((line.strip() + "\r\n").encode())
+            full = client._read_multiline()
+            print_reply(full)
             continue
 
         if cmd_upper in ("STATUS", "SESSION"):
@@ -635,13 +731,36 @@ def repl(host: str, port: int):
             continue
 
         if cmd_upper == "PORT":
-            # Người dùng gõ PORT → chuyển chế độ active; PORT thực gửi tự động khi cần
-            client.mode = "active"
-            if HAS_RICH:
-                console.print("[bright_green]200 Switching to Active mode.[/]")
-                console.print("[dim] (PORT will be sent automatically when the data command is executed.)[/]")
+            if arg:
+                # Có tham số → gửi FTP PORT thật
+                try:
+                    reply = client.send_cmd(line)
+                    print_reply(reply)
+
+                    if reply.startswith("200"):
+                        client.mode = "active"
+                        if HAS_RICH:
+                            console.print("[bright_green]→ Active mode selected.[/]")
+                        else:
+                            print("→ Active mode selected.")
+                    # 501 (PORT sai) chỉ in ra, không làm gì thêm
+
+                except (ConnectionResetError,
+                        ConnectionAbortedError,
+                        BrokenPipeError,
+                        OSError) as exc:
+                    if HAS_RICH:
+                        console.print(f"[bright_red]✗ PORT failed: {exc}[/]")
+                    else:
+                        print(f"✗ PORT failed: {exc}")
+                    # Không raise → REPL vẫn sống
             else:
-                print("200 Switching to Active mode.")
+                # Không có arg → CLI shortcut, chỉ đổi mode local
+                client.mode = "active"
+                if HAS_RICH:
+                    console.print("[bright_green]→ Active mode selected.[/]")
+                else:
+                    print("→ Active mode selected.")
             continue
 
         if cmd_upper == "TYPE":
