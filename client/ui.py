@@ -18,7 +18,7 @@ from typing import Dict, Optional, Tuple
 
 # ── Rich (optional) ───────────────────────────────────────────────────────────
 try:
-    from rich.console import Console
+    from rich.console import Console #type: ignore
     from rich.panel import Panel
     from rich.table import Table
     from rich.progress import (
@@ -31,6 +31,7 @@ try:
     HAS_RICH = True
 except ImportError:
     HAS_RICH = False
+    Console = Panel = Table = Progress = Text = Align = box = None  # type: ignore
 
 # ── Fallback colorama ─────────────────────────────────────────────────────────
 if not HAS_RICH:
@@ -43,7 +44,22 @@ if not HAS_RICH:
         class CStyle:        # type: ignore
             BRIGHT = RESET_ALL = ""
 
-console: Optional["Console"] = Console() if HAS_RICH else None  # type: ignore
+# force_terminal=True: luôn dùng ANSI dù output bị redirect
+# width=None: tự lấy chiều rộng terminal hiện tại (co giãn khi resize)
+console: Optional["Console"] = (
+    Console(force_terminal=True, soft_wrap=True) if HAS_RICH else None
+)  # type: ignore
+
+
+def _panel_width() -> int:
+    """Chiều rộng panel an toàn theo terminal (tối thiểu 40, tối đa 72)."""
+    if not HAS_RICH or console is None:
+        return 58
+    try:
+        w = console.width or 80
+    except Exception:
+        w = 80
+    return max(40, min(w - 2, 72))
 
 # ── File-type metadata ────────────────────────────────────────────────────────
 FILE_STYLES: Dict[str, Tuple[str, str]] = {
@@ -223,11 +239,11 @@ def render_listing(raw: bytes):
     table = Table(title="[bold]Directory Listing[/]", box=box.ROUNDED,
                   border_style="cyan", header_style="bold bright_cyan",
                   show_lines=False, pad_edge=False)
-    table.add_column("No.",        style="dim",          width=4,  justify="right")
-    table.add_column("Name",       style="bright_white", min_width=28, overflow="fold")
-    table.add_column("Type",       style="dim",          width=8)
-    table.add_column("Size",                             width=10, justify="right")
-    table.add_column("Permission", style="dim",          width=12)
+    table.add_column("No.",        style="dim",          width =4,  justify="right")
+    table.add_column("Name",       style="bright_white", ratio = 1, overflow="fold")
+    table.add_column("Type",       style="dim",          width = 8)
+    table.add_column("Size",                             width = 10, justify="right")
+    table.add_column("Permission", style="dim",          width =12)
 
     for i, e in enumerate(entries, 1):
         kind           = file_kind(e["name"].rstrip("/"), e["is_dir"])
@@ -278,7 +294,8 @@ def show_integrity(local_hash: str, remote_reply: str):
         body.add_row("Remote", remote_hash)
     console.print(Panel(body, title="[bold]Integrity Verification[/]",
                         border_style="green" if matched else "red",
-                        box=box.ROUNDED, padding=(0, 1)))
+                        box=box.ROUNDED, padding=(0, 1),
+                        width = _panel_width(), expand=False))
 
 
 # ── Transfer summary ───────────────────────────────────────────────────────────
@@ -299,39 +316,92 @@ def show_transfer_summary(action: str, filename: str, nbytes: int, elapsed: floa
     summary.add_row("Time",     f"{elapsed:.2f} s")
     console.print(Panel(summary,
                         title=f"[bold bright_green]✓ {action} completed successfully[/]",
-                        border_style="bright_green", box=box.ROUNDED, padding=(0, 1)))
+                        border_style="bright_green", box=box.ROUNDED, padding=(0, 1),
+                        width = _panel_width(), expand = False))
 
 
 # ── Welcome / Session / Help ───────────────────────────────────────────────────
+# def show_welcome(host: str, port: int, mode: str, type_mode: str):
+#     """Banner chào mừng khi kết nối thành công."""
+#     if not HAS_RICH:
+#         W = 58
+#         def row(t): return Fore.CYAN + CStyle.BRIGHT + "║" + t[:W].ljust(W) + "║"
+#         print(Fore.CYAN + CStyle.BRIGHT + "╔" + "═" * W + "╗")
+#         print(row("HYBRID FTP CLIENT  •  TCP + UDP/RDT".center(W)))
+#         print(Fore.CYAN + CStyle.BRIGHT + "╠" + "═" * W + "╣")
+#         print(row(f"  Server : {host}:{port}"))
+#         print(Fore.CYAN + CStyle.BRIGHT + "╚" + "═" * W + "╝")
+#         print(Fore.YELLOW + "  Type HELP for commands  |  QUIT to exit")
+#         print()
+#         return
+
+#     body = Table.grid(padding=(0, 2))
+#     body.add_column(style="bright_white", justify="right")
+#     body.add_column(style="white")
+#     body.add_row("Server",    f"{host}:{port}")
+#     body.add_row("Status",    "[bright_green]● CONNECTED[/]")
+#     body.add_row("Mode",      mode.capitalize())
+#     body.add_row("Type",      "Binary (I)" if type_mode == "I" else "ASCII (A)")
+#     body.add_row("Integrity", "SHA-256")
+#     console.print(Panel(Align.center(body),
+#                         title=Text("HYBRID FTP CLIENT", style="bold bright_cyan"),
+#                         subtitle=Text("TCP  •  UDP/RDT  •  SHA-256", style="dim cyan"),
+#                         border_style="bright_cyan", box=box.DOUBLE, padding=(1, 2)))
+#     console.print(Text("  Type ", style="dim") + Text("HELP", style="bold yellow")
+#                   + Text(" for commands  |  ", style="dim")
+#                   + Text("QUIT", style="bold yellow") + Text(" to exit", style="dim"))
+#     console.print()
+
 def show_welcome(host: str, port: int, mode: str, type_mode: str):
-    """Banner chào mừng khi kết nối thành công."""
+    """Banner chào mừng khi kết nối thành công — khung luôn thẳng theo terminal."""
     if not HAS_RICH:
+        # Fallback ASCII: luôn căn theo W cố định, không lệch
         W = 58
-        def row(t): return Fore.CYAN + CStyle.BRIGHT + "║" + t[:W].ljust(W) + "║"
-        print(Fore.CYAN + CStyle.BRIGHT + "╔" + "═" * W + "╗")
-        print(row("HYBRID FTP CLIENT  •  TCP + UDP/RDT".center(W)))
-        print(Fore.CYAN + CStyle.BRIGHT + "╠" + "═" * W + "╣")
+        def row(t: str) -> str:
+            return Fore.CYAN + CStyle.BRIGHT + "|" + t[:W].ljust(W) + "|"
+        line = "+" + "-" * W + "+"
+        print(Fore.CYAN + CStyle.BRIGHT + line)
+        print(row("HYBRID FTP CLIENT  -  TCP + UDP/RDT".center(W)))
+        print(Fore.CYAN + CStyle.BRIGHT + line)
         print(row(f"  Server : {host}:{port}"))
-        print(Fore.CYAN + CStyle.BRIGHT + "╚" + "═" * W + "╝")
+        print(row(f"  Status : CONNECTED"))
+        print(row(f"  Mode   : {mode.capitalize()}"))
+        print(row(f"  Type   : {'Binary (I)' if type_mode == 'I' else 'ASCII (A)'}"))
+        print(row(f"  Hash   : SHA-256"))
+        print(Fore.CYAN + CStyle.BRIGHT + line)
         print(Fore.YELLOW + "  Type HELP for commands  |  QUIT to exit")
         print()
         return
 
-    body = Table.grid(padding=(0, 2))
-    body.add_column(style="bright_white", justify="right")
-    body.add_column(style="white")
-    body.add_row("Server",    f"{host}:{port}")
+    # Rich: width theo terminal, box.ROUNDED ổn định trên Windows CMD
+    w = _panel_width()
+
+    body = Table.grid(padding=(0, 2), expand=True)
+    body.add_column(style="bright_white", justify="right", width=12)
+    body.add_column(style="white", ratio=1)
+    body.add_row("Server",    f"[bold]{host}:{port}[/]")
     body.add_row("Status",    "[bright_green]● CONNECTED[/]")
     body.add_row("Mode",      mode.capitalize())
     body.add_row("Type",      "Binary (I)" if type_mode == "I" else "ASCII (A)")
     body.add_row("Integrity", "SHA-256")
-    console.print(Panel(Align.center(body),
-                        title=Text("HYBRID FTP CLIENT", style="bold bright_cyan"),
-                        subtitle=Text("TCP  •  UDP/RDT  •  SHA-256", style="dim cyan"),
-                        border_style="bright_cyan", box=box.DOUBLE, padding=(1, 2)))
-    console.print(Text("  Type ", style="dim") + Text("HELP", style="bold yellow")
-                  + Text(" for commands  |  ", style="dim")
-                  + Text("QUIT", style="bold yellow") + Text(" to exit", style="dim"))
+
+    console.print(Panel(
+        body,
+        title="[bold bright_cyan]HYBRID FTP CLIENT[/]",
+        subtitle="[dim cyan]TCP  •  UDP/RDT  •  SHA-256[/]",
+        border_style="bright_cyan",
+        box=box.ROUNDED,          # ROUNDED ít vỡ hơn DOUBLE trên CMD
+        padding=(1, 2),
+        width=w,                  # cố định theo terminal hiện tại
+        expand=False,
+    ))
+    console.print(
+        Text("  Type ", style="dim")
+        + Text("HELP", style="bold yellow")
+        + Text(" for commands  |  ", style="dim")
+        + Text("QUIT", style="bold yellow")
+        + Text(" to exit", style="dim")
+    )
     console.print()
 
 
@@ -356,7 +426,8 @@ def show_session(username: str, host: str, port: int, login_time: str,
     t.add_row("Downloads",     str(downloads))
     t.add_row("Connected",     f"{h:02d}:{m:02d}:{s:02d}")
     console.print(Panel(t, title="[bold bright_cyan]SESSION INFORMATION[/]",
-                        border_style="cyan", box=box.ROUNDED, padding=(0, 1)))
+                        border_style="cyan", box=box.ROUNDED, padding=(0, 1),
+                        width=_panel_width(), expand=False))
 
 
 def show_help():

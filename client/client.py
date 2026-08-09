@@ -632,7 +632,7 @@ def repl(host: str, port: int):
             client.mode = "active"
             if HAS_RICH:
                 console.print("[bright_green]200 Switching to Active mode.[/]")
-                console.print("[dim] (PORT sẽ được gửi tự động khi thực hiện lệnh data)[/]")
+                console.print("[dim] (PORT will be sent automatically when the data command is executed.)[/]")
             else:
                 print("200 Switching to Active mode.")
             continue

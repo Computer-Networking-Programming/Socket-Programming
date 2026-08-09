@@ -14,6 +14,7 @@ Xử lý phiên FTP cho từng client (một thread/client).
 import os
 import socket
 import threading
+import time
 from typing import Optional, Tuple
 
 from common.rdt import (
@@ -34,6 +35,58 @@ USERS = {
     "user":      "password",
     "anonymous": "",
 }
+
+# ── Active session registry (thread-safe) ─────────────────────────────────────
+_sessions_lock = threading.Lock()
+_active_sessions: dict = {}   # key = (ip, port) → info dict
+
+
+def _register_session(addr, session):
+    with _sessions_lock:
+        _active_sessions[addr] = {
+            "session": session,
+            "connected_at": time.time(),
+        }
+    _print_session_table()
+
+
+def _unregister_session(addr):
+    with _sessions_lock:
+        _active_sessions.pop(addr, None)
+    _print_session_table()
+
+
+def _print_session_table():
+    with _sessions_lock:
+        items = list(_active_sessions.items())
+
+    print()
+    print("=" * 72)
+    print("  ACTIVE SESSION TABLE")
+    print("=" * 72)
+    print(f"  {'#':<3} {'Client':<22} {'User':<10} {'CWD':<16} {'Mode':<9} {'Status'}")
+    print("-" * 72)
+
+    if not items:
+        print("  (no active sessions)")
+    else:
+        for i, (addr, info) in enumerate(items, 1):
+            s = info["session"]
+            client = f"{addr[0]}:{addr[1]}"
+            user   = s.user or "-"
+            cwd    = s.cwd_virtual or "/"
+            mode   = s.data_mode or "-"
+            if s.transfer_thread and s.transfer_thread.is_alive():
+                status = "Transferring"
+            elif s.authenticated:
+                status = "Idle"
+            else:
+                status = "Authenticating"
+            print(f"  {i:<3} {client:<22} {user:<10} {cwd:<16} {mode:<9} {status}")
+
+    print("=" * 72)
+    print(f"  Total: {len(items)} session(s)")
+    print()
 
 
 class ClientSession:
@@ -82,6 +135,7 @@ class ClientSession:
     # ── Session lifecycle ─────────────────────────────────────────────────────
     def run(self):
         self._log("***", "Session started")
+        _register_session(self.client_addr, self)
         self.send_reply(220)
         buf = b" "
 
@@ -109,6 +163,7 @@ class ClientSession:
                     self.dispatch(cmd, arg)
                     if cmd == "QUIT":
                         self._log("***", "Client quit")
+                        self.cleanup()
                         return
             except socket.timeout:
                 # Idle timeout → giữ session, không ngắt
@@ -136,6 +191,7 @@ class ClientSession:
             self.pasv_sock = None
         try: self.control_sock.close()
         except Exception: pass
+        _unregister_session(self.client_addr)
 
     # ── Command dispatcher ────────────────────────────────────────────────────
     def dispatch(self, cmd: str, arg: str):  # noqa: C901
@@ -148,6 +204,7 @@ class ClientSession:
             if self.user in USERS and USERS[self.user] == arg:
                 self.authenticated = True
                 self.send_reply(230)
+                _print_session_table()
             else:
                 self.send_reply(530)
             return
@@ -355,6 +412,7 @@ class ClientSession:
         self.pasv_sock.bind(("0.0.0.0", 0))
         port = self.pasv_sock.getsockname()[1]
         self.data_mode = "passive"
+        _print_session_table()
         try:
             server_ip = self.control_sock.getsockname()[0]
             if server_ip in ("0.0.0.0", "") or server_ip.startswith("127."):
@@ -372,6 +430,7 @@ class ClientSession:
             port              = int(parts[4]) * 256 + int(parts[5])
             self.active_peer  = (ip, port)
             self.data_mode    = "active"
+            _print_session_table()
             self.send_reply(200, "PORT command successful.")
         except Exception:
             self.send_reply(501, "Invalid PORT parameter.")
@@ -545,7 +604,7 @@ class ClientSession:
 
         self.send_reply(150)
         self._log("***", f"Data transfer start: {cmd} {arg}")
-
+        _print_session_table()
         abort_event   = threading.Event()
         self.abort_event = abort_event
         type_mode     = self.type_mode
@@ -625,3 +684,4 @@ class ClientSession:
             else:
                 self.send_reply(226)
             self._log("***", f"Transfer done: {cmd} {arg}")
+    _print_session_table()   # ← Status về Idle
