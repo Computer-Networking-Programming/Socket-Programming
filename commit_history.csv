@@ -1,0 +1,22 @@
+fb31131bbac56b67f7f74e6ebd28650f4ae63564,Thiện Giang,thiengiang2018@gmail.com,2026-08-09,help
+a3ad8db79d716ca8a583083a389b662ed72af312,K477yy,huynhdinhkhuongkt@gmail.com,2026-08-09,Merge feature/somethings into main allowing unrelated histories
+7db12cd6d9939ea2ff4341e1aabdc14a9b8df7aa,K477yy,huynhdinhkhuongkt@gmail.com,2026-08-09,changed from 21 to 2121
+8a437fdde6877eb1c3ec656284dec9f06a4ade23,Thiện Giang,thiengiang2018@gmail.com,2026-08-09,FIX ABOR, PORT, HELP, ACTIVE TABLE,..
+0358dd2cd1996e1777ba1caab833e9b0a970d9d7,K477yy,huynhdinhkhuongkt@gmail.com,2026-08-09,fixed minor bugs
+594add474988bd72970a5feedb9babb1a7ab824e,Thiện Giang,thiengiang2018@gmail.com,2026-08-09,add active session table, fix ui
+fd0aa19de502621a389c33548b73923b996c9c5e,Thiện Giang,thiengiang2018@gmail.com,2026-08-09,fix abor, convert pass to *, ..
+f74c682901d712ef85edfcd1c194148f52e68c37,K477yy,139633373+K477yy@users.noreply.github.com,2026-08-08,Merge pull request #1 from Computer-Networking-Programming/feature/CLI
+81a1316824ac64a640b65b006e62520690ae76b8,K477yy,huynhdinhkhuongkt@gmail.com,2026-08-06,fixed too many values to unpack after LIST
+9aa7ced2cf85e1ee3dbe6de5df71916e0b89df76,Thiện Giang,thiengiang2018@gmail.com,2026-08-06,new CLI
+036cf65c29f32ea32b670ed53626b7ad07bb3075,K477yy,huynhdinhkhuongkt@gmail.com,2026-08-05,fixed ABOR use Ctrl+C to abort while transfering data
+43ed421bcb4b9434627d0b52474b4fb06fe4d678,K477yy,huynhdinhkhuongkt@gmail.com,2026-08-02,Merge branch 'feat/server' merging the branch to complete the code of the project
+c6f7904911cfcce7a897d630b417634ce12995d3,K477yy,huynhdinhkhuongkt@gmail.com,2026-08-02,fixed typo
+a33b9e38241952f708d640463221092b50fc104a,Thiện Giang,thiengiang2018@gmail.com,2026-08-02,fix bug and design CLI
+996b999731506a2188f5db62494d90f67ec53658,K477yy,huynhdinhkhuongkt@gmail.com,2026-08-02,temporary disable print_progress, fixed the hash after transfering the files
+50853b53d2bb748d699b3db2b1eebdcc2b685082,Thiện Giang,thiengiang2018@gmail.com,2026-08-01,add list
+e47730f9e62f918e6cda237ea0b791aaa4d54273,Thiện Giang,thiengiang2018@gmail.com,2026-08-01,fixed server, client, session
+d5b6cfe35f17db3b0cfe1a359a458004f7bf5024,Thiện Giang,thiengiang2018@gmail.com,2026-08-01,add server
+cd5bc61a5321dc6093e44aeed260e7af3e5cd816,K477yy,huynhdinhkhuongkt@gmail.com,2026-07-30,added client code and client test
+e806191b949126be1a0132dbcb7c5ef3e6af3238,Huỳnh Phúc Nguyên,simonsimonphucnguyen2304@gmail.com,2026-07-29,Refractor project structure
+03f98b10180176ea38394323a75e6e5ee3c28c0b,Huỳnh Phúc Nguyên,simonsimonphucnguyen2304@gmail.com,2026-07-29,feat: add rdt and ftp codes
+5f5f52ea25e334da7e37f73ad57d6dad9f8d096d,Huỳnh Phúc Nguyên,simonsimonphucnguyen2304@gmail.com,2026-07-27,Initial commit

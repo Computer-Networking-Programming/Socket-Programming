@@ -434,12 +434,19 @@ class ClientSession:
         self.data_mode = "passive"
         self.active_peer = None
         _print_session_table()
+
+        # --- Sửa phần lấy IP ---
         try:
             server_ip = self.control_sock.getsockname()[0]
+            # Nếu bị 0.0.0.0 hoặc localhost thì lấy IP thật của máy
             if server_ip in ("0.0.0.0", "") or server_ip.startswith("127."):
-                server_ip = "127.0.0.1"
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.connect(("8.8.8.8", 80))          # không cần internet thật
+                server_ip = s.getsockname()[0]
+                s.close()
         except Exception:
             server_ip = "127.0.0.1"
+
         p1, p2 = port // 256, port % 256
         octets = server_ip.split(".") + [str(p1), str(p2)]
         self.send_reply(227, f"({','.join(octets)}).")
